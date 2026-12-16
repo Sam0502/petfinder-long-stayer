@@ -91,7 +91,7 @@ function heroSection(meta) {
           el('h1', { class: 'hero__title', id: 'hero-title' }, 'Some pets wait ', el('em', null, 'longer'), ' than they should.'),
           el('p', { class: 'lead hero__lead' },
             'Sponsor a Long-Stayer ranks this demo catalog by how likely each pet is to still be waiting after 100 days — ' +
-            'using listing facts, description text and the first photo — and shows you why. Put a simulated RM 10–50 ' +
+            'using listing facts, description text and the first photo — and shows you why. Put a simulated RM 10–500 ' +
             'behind the long-stayers at the top.'),
           el('div', { class: 'hero__actions' },
             el('a', { class: 'btn btn--primary btn--large', href: '#feed' }, 'Browse the ranked feed',

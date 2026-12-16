@@ -128,7 +128,7 @@ export async function renderAbout(root, ctx) {
     el('h1', null, 'How Sponsor a Long-Stayer works'),
     el('p', { class: 'lead' },
       'A ranked sponsor feed for pets most likely to wait 100+ days, a plain-language “why this pet” panel built from the model’s ' +
-      'own explanations, and a triage queue for rescuers. Donors can put a simulated RM 10–50 behind a long-stayer, and the ledger ' +
+      'own explanations, and a triage queue for rescuers. Donors can put a simulated RM 10–500 behind a long-stayer, and the ledger ' +
       'shows exactly where that pledge sits until it is released.'),
     el('dl', { class: 'keyfigs' },
       keyfig('Rescuer-grouped AUC', Number(v.grouped_auc || 0).toFixed(4),
@@ -313,7 +313,7 @@ export async function renderAbout(root, ctx) {
       el('div', { class: 'card info-card' },
         el('h3', null, 'Who pays, and how money reaches rescues'),
         el('ul', null,
-          el('li', null, el('strong', null, 'Donors'), ' sponsor one pet: one-time RM 10–100 or monthly RM 10–50 (demo records the first payment only).'),
+          el('li', null, el('strong', null, 'Donors'), ' sponsor one pet: one-time or monthly, RM 10–500 per payment under a RM 500 monthly cap per pet (quick tiers RM 10/25/50 one-time, RM 10/25 monthly; monthly records the first payment only).'),
           el('li', null, el('strong', null, 'Mock corporate sponsors'), ' — three invented brands with capped monthly pools — match pledges into the same ledger.'),
           el('li', null, el('strong', null, 'Money flow in this demo'), ': simulated checkout → pledge recorded as allocated → rescuer sees it in the triage queue → the rescuer posts an update → allocated pledges become released (simulated payout, and the receipt timeline updates). The admin can refund only while a pledge is allocated.'),
           el('li', null, el('strong', null, 'What is simulated'), ': a Stripe-style test-mode gateway (test card 4242…, declines and insufficient-funds cases supported), brand pools, payouts and refunds. No real keys, charges or payouts. In production the ledger would hand off to PetFinder.my’s existing disbursement process.')),
