@@ -1,0 +1,35 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Local data and runtime state (competition data is multi-GB; the app seeds itself from model_bundle/)
+data/
+runtime/
+*.db
+*.sqlite3
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Internal planning docs (submission writeup lives on Kaggle; final writeup added separately if desired)
+PRD.md
+writeup_draft.md
+
+# Local-only helpers / third-party starter notebook
+kaggle_cli.py
+ai-fur-good-who-needs-funding-most-starter-eda.ipynb

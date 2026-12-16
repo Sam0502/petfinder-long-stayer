@@ -1,0 +1,50 @@
+{
+  "method": "Quantile cutoffs of rescuer-grouped out-of-fold predictions on the 14,993 training listings (3 repeats x 5 folds, seeds 42-44). Historical rates are observed long-stay shares in those bands.",
+  "cutoffs": {
+    "critical": 0.564386,
+    "high": 0.439253,
+    "watch": 0.224159
+  },
+  "bands": {
+    "critical": {
+      "key": "critical",
+      "label": "Critical",
+      "range": "Riskiest 10%",
+      "min_score": 0.564386,
+      "max_score": 1.0,
+      "oof_rate_pct": 68.6,
+      "share_pct": 10.0,
+      "listings": 1500
+    },
+    "high": {
+      "key": "high",
+      "label": "High",
+      "range": "80th\u201390th percentile",
+      "min_score": 0.439253,
+      "max_score": 0.564386,
+      "oof_rate_pct": 54.1,
+      "share_pct": 10.0,
+      "listings": 1499
+    },
+    "watch": {
+      "key": "watch",
+      "label": "Watch",
+      "range": "50th\u201380th percentile",
+      "min_score": 0.224159,
+      "max_score": 0.439253,
+      "oof_rate_pct": 34.4,
+      "share_pct": 30.0,
+      "listings": 4498
+    },
+    "lower": {
+      "key": "lower",
+      "label": "Lower",
+      "range": "Safest half",
+      "min_score": 0.0,
+      "max_score": 0.224159,
+      "oof_rate_pct": 10.8,
+      "share_pct": 50.0,
+      "listings": 7496
+    }
+  }
+}

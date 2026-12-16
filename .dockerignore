@@ -1,0 +1,23 @@
+# Keep the build context small: the container only needs app/, model_bundle/ and requirements.txt.
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.venv
+venv
+__pycache__
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+data
+runtime
+tests
+scripts
+src
+*.ipynb
+*.log
+*.md
+!README.md
