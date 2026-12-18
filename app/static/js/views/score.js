@@ -452,7 +452,7 @@ export async function renderScore(root, ctx) {
         el('label', { class: 'field__label', for: 'photo-input' },
           'Photo to score ', el('span', { class: 'field__optional' }, '(optional)')),
         el('p', { class: 'field__hint', id: 'photo-hint' },
-          'JPEG, PNG or WebP up to 8 MB. Treated as the listing’s first photo: Vision scene labels and an EfficientNet-B0 embedding are extracted in memory, then the image is discarded — it is never written to disk or stored with your score.'),
+          'JPEG, PNG or WebP up to 8 MB. Treated as the listing’s first photo: an EfficientNet-B0 embedding is computed in memory, then the image is discarded — it is never written to disk or stored with your score. Competition sentiment and Vision JSON metadata are treated as missing for fresh listings, as in training.'),
         el('p', { class: 'field__error', id: 'photo-input-error', hidden: true }),
         dropZone)),
     el('section', { class: 'card form-section', 'aria-labelledby': 'score-sec-rescuer' },

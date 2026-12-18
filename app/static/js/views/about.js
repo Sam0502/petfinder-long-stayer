@@ -174,9 +174,9 @@ export async function renderAbout(root, ctx) {
           'The model is trained only on the competition’s historical training set. The feed ranks the ',
           `${Number(data.test_listings || 0).toLocaleString('en-US')} test listings, which are re-scored offline when the bundle is built — nothing is queried from the live PetFinder.my site or API.`),
         el('p', null,
-          `At serving time the same XGBoost booster (${dep.n_trees || 0} trees, ${((Number(dep.size_kb) || 0) / 1024).toFixed(1)} MB) scores from precomputed features; fresh listings on `,
+          `At serving time the same XGBoost booster (${dep.n_trees || 0} trees, ${((Number(dep.size_kb) || 0) / 1024).toFixed(1)} MB) scores all ${data.features || 195} features from the frozen pipeline; fresh listings on `,
           el('a', { href: '/score' }, 'Try the model'),
-          ' run an ONNX EfficientNet-B0 encoder on CPU and never keep the uploaded photo. Per-score reasons are exact TreeSHAP contributions grouped into the four families.'),
+          ' run an ONNX EfficientNet-B0 encoder on CPU for an uploaded photo (then discard it) and treat missing sentiment / Vision metadata as missing, exactly like training rows without JSON files. Per-score reasons are exact TreeSHAP contributions grouped into the four families.'),
         el('p', { class: 'small muted' },
           `Bundle ${m.bundle_version || ''} · ${data.photo_coverage_pct || 0}% of training listings have a photo.`))));
 
@@ -326,9 +326,9 @@ export async function renderAbout(root, ctx) {
           keyfig('Monthly hosting', `USD ${hostUsd[0]}–${hostUsd[1]}`, 'one small container + domain'),
           keyfig('Monthly inference', `USD ${Number(cost.inference_usd_month || 0).toFixed(2)}`, 'runs on the same CPU container'),
           keyfig('Total', `USD ${totalUsd[0]}–${totalUsd[1]}`, 'about USD 0.01 per active user per month'),
-          keyfig('Compute per 1,000 users', `${Number(dep.monthly_cpu_sec_per_1000_users || 0)} s CPU/month`, `${dep.monthly_scorings_per_1000_users || 20000} scorings at ${dep.latency_ms_per_1000 || 20} ms / 1,000`)),
+          keyfig('Compute per 1,000 users', `${Number(dep.monthly_cpu_sec_per_1000_users || 0)} s CPU/month`, `${dep.monthly_scorings_per_1000_users || 20000} scorings at ${dep.latency_ms_per_1000 || 17.6} ms / 1,000`)),
         el('p', { class: 'small muted' },
-          `The XGBoost booster is ${dep.size_kb || 2020} KB; the ONNX photo encoder adds about 16 MB and only runs when a fresh listing includes a photo. The feed itself already has cached scores, so it costs a SQLite query.`)),
+          `The XGBoost booster is ${dep.size_kb || 2036} KB; the ONNX photo encoder adds about 16 MB and only runs when a fresh listing includes a photo. The feed itself already has cached scores, so it costs a SQLite query.`)),
       el('div', { class: 'card info-card' },
         el('h3', null, `Raised at 1,000 active users`),
         el('p', null,

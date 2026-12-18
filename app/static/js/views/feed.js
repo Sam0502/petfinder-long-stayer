@@ -80,7 +80,7 @@ function heroSection(meta) {
     el('p', { class: 'ladder__sub' }, 'Share of historical listings in each band that waited 100+ days'),
     el('ul', { class: 'ladder__list' }, ladderRows),
     el('p', { class: 'ladder__note' },
-      'Bands are quartile-style cuts of out-of-fold scores on the 14,993 training listings, grouped by rescuer. ' +
+      'Bands are score cutoffs from out-of-fold predictions on the 14,993 training listings, grouped by rescuer. ' +
       'They describe the past, not a promise about any pet.'));
 
   const hero = el('section', { class: 'hero', 'aria-labelledby': 'hero-title' },
@@ -91,7 +91,7 @@ function heroSection(meta) {
           el('h1', { class: 'hero__title', id: 'hero-title' }, 'Some pets wait ', el('em', null, 'longer'), ' than they should.'),
           el('p', { class: 'lead hero__lead' },
             'Sponsor a Long-Stayer ranks this demo catalog by how likely each pet is to still be waiting after 100 days — ' +
-            'using listing facts, description text and the first photo — and shows you why. Put a simulated RM 10–500 ' +
+            'using listing facts, rescuer snapshot context, description text and photos — and shows you why. Put a simulated RM 10–500 ' +
             'behind the long-stayers at the top.'),
           el('div', { class: 'hero__actions' },
             el('a', { class: 'btn btn--primary btn--large', href: '#feed' }, 'Browse the ranked feed',
