@@ -134,7 +134,7 @@ export async function renderAbout(root, ctx) {
       keyfig('Rescuer-grouped AUC', Number(v.grouped_auc || 0).toFixed(4),
         `± ${Number(v.grouped_auc_sd || 0).toFixed(4)} sd · 5-fold × seeds ${(v.repeats || []).join('/')}`),
       keyfig('Lift over base', `+${Number(ablation.length ? ablation[ablation.length - 1].gain : 0).toFixed(4)}`,
-        'first-photo EfficientNet embedding'),
+        'shipped XGBoost vs base listing + rescuer'),
       keyfig('Top vs bottom decile',
         `${fmtPct(deciles.length ? deciles[deciles.length - 1].actual_pct : 0, 1)} vs ${fmtPct(deciles.length ? deciles[0].actual_pct : 0, 1)}`,
         'actual share that waited 100+ days'),
@@ -160,13 +160,13 @@ export async function renderAbout(root, ctx) {
           'Scores are ranked into four bands at out-of-fold quantile cutoffs: Critical (riskiest 10%), High (80th–90th percentile), ',
           'Watch (50th–80th) and Lower (safest half). The feed shows the riskiest first.')),
       el('div', { class: 'card info-card' },
-        el('h3', null, `${data.features || 108} features, four families`),
+        el('h3', null, `${data.features || 195} features, four families`),
         el('ul', null,
-          el('li', null, el('strong', null, 'Listing facts'), ' — species, breed, age, size, health, fee, state, photos.'),
-          el('li', null, el('strong', null, 'Rescuer load'), ' — how many listings the rescuer has in the snapshot.'),
-          el('li', null, el('strong', null, 'Description text'), ' — length, VADER sentiment, TF-IDF SVD components.'),
-          el('li', null, el('strong', null, 'First photo'), ' — Vision scene labels, colours, and an EfficientNet-B0 embedding reduced with PCA (32 components).')),
-        el('p', { class: 'small muted' }, 'Largest contributors by gain:'),
+          el('li', null, el('strong', null, 'Listing facts'), ' — species, breed, age, size, health, fee, state, photos, plus engineered ratios and care-flag counts.'),
+          el('li', null, el('strong', null, 'Rescuer profile'), ' — how many listings the rescuer has in the snapshot, their averages (age, fee, photo count, care flags), and this listing vs those averages.'),
+          el('li', null, el('strong', null, 'Description text'), ' — length, Google NLP sentiment, TF-IDF SVD components, punctuation and keyword flags.'),
+          el('li', null, el('strong', null, 'Photos'), ' — Vision scene labels, colours, EfficientNet-B0 first-photo embedding (PCA 32) and mean-of-up-to-4-photos embedding (PCA 32).')),
+        el('p', { class: 'small muted' }, 'Largest contributors by total gain:'),
         topFeatureList),
       el('div', { class: 'card info-card' },
         el('h3', null, 'Serving & data boundary'),
@@ -174,11 +174,11 @@ export async function renderAbout(root, ctx) {
           'The model is trained only on the competition’s historical training set. The feed ranks the ',
           `${Number(data.test_listings || 0).toLocaleString('en-US')} test listings, which are re-scored offline when the bundle is built — nothing is queried from the live PetFinder.my site or API.`),
         el('p', null,
-          'At serving time the same LightGBM booster (440 trees, 775 KB) scores from precomputed features; fresh listings on ',
+          `At serving time the same XGBoost booster (${dep.n_trees || 0} trees, ${((Number(dep.size_kb) || 0) / 1024).toFixed(1)} MB) scores from precomputed features; fresh listings on `,
           el('a', { href: '/score' }, 'Try the model'),
           ' run an ONNX EfficientNet-B0 encoder on CPU and never keep the uploaded photo. Per-score reasons are exact TreeSHAP contributions grouped into the four families.'),
         el('p', { class: 'small muted' },
-          `Bundle ${m.bundle_version || ''} · ${data.photo_coverage_pct || 0}% of training listings have a first photo.`))));
+          `Bundle ${m.bundle_version || ''} · ${data.photo_coverage_pct || 0}% of training listings have a photo.`))));
 
   /* ---------------------------------------------------------------- validation */
   const ablateRows = ablation.map((a) => [
@@ -210,12 +210,13 @@ export async function renderAbout(root, ctx) {
           el('li', null,
             `Same protocol, final model: AUC ${Number(v.grouped_auc || 0).toFixed(4)} ± ${Number(v.grouped_auc_sd || 0).toFixed(4)}.`),
           el('li', null,
-            `Single grouped split reference: ${Number(v.single_split_grouped_ref_auc || 0).toFixed(4)}; local recompute of the Kaggle out-of-fold scores: ${Number(v.local_oof_recompute_auc || 0).toFixed(4)} (correlation ${Number(v.local_vs_kaggle_booster_corr || 0).toFixed(3)} with the notebook booster).`),
+            `Single grouped split reference: ${Number(v.single_split_grouped_ref_auc || 0).toFixed(4)}; local recompute of the shipped XGBoost OOF: ${Number(v.local_oof_recompute_auc || 0).toFixed(4)} (Kaggle notebook reference: ${Number(v.notebook_grouped_auc || 0).toFixed(4)} ± ${Number(v.notebook_grouped_auc_sd || 0).toFixed(4)}).`),
           el('li', null,
             `Baselines: age only ${Number(v.age_only_auc || 0).toFixed(4)}; photos features only ${Number(v.photos_only_auc || 0).toFixed(4)}; image-only logistic regression ${Number(imageOnly.auc || 0).toFixed(4)}.`)),
         el('p', { class: 'small muted' },
-          'Not every idea helped: description sentiment (gain −0.0005) and TF-IDF text features (gain −0.0055) were within noise, ' +
-          'so the shipped model keeps them as weak auxiliary features but the headline lift comes from the first-photo embedding (+0.0167).'))));
+          'Not every idea helped: description sentiment (gain −0.0001) and TF-IDF text features (gain −0.0042) were within noise, ' +
+          'so the shipped model keeps them as weak auxiliary features. The headline lift comes from the first-photo embedding (+0.0160), ' +
+          'rescuer profile + engineered features + mean4 photo embedding + XGBoost (+0.0181).'))));
 
   /* ---------------------------------------------------------------- calibration */
   const calibrationTable = dataTable({
@@ -249,9 +250,9 @@ export async function renderAbout(root, ctx) {
           `The ordering is strong: the bottom decile actually had a ${fmtPct(deciles[0] && deciles[0].actual_pct, 1)} long-stay rate `,
           `while the top decile reached ${fmtPct(deciles[deciles.length - 1] && deciles[deciles.length - 1].actual_pct, 1)}.`),
         el('p', null,
-          'The middle of the scale is close to honest. The higher-middle deciles are a little over-predicted ',
-          '(for example 44.0% predicted vs 39.3% actual in decile 8, and 54.9% vs 49.8% in decile 9), and the lowest decile ',
-          'is under-predicted (2.3% actual vs 4.1% predicted).'),
+          'The middle of the scale is close to honest. Lower deciles are slightly over-predicted ',
+          '(for example 2.6% predicted vs 1.5% actual in decile 1), while the higher deciles are a little under-predicted ',
+          '(40.1% vs 43.0% in decile 8, 52.7% vs 55.4% in decile 9).'),
         el('p', null,
           'That is why the product talks about a ranking and a band rather than treating the percentage as a promise. ',
           'A band rate is the historical out-of-fold rate for that band — useful context, not a guarantee.'))));
@@ -273,9 +274,9 @@ export async function renderAbout(root, ctx) {
     }),
     el('p', { class: 'small muted' },
       'The weakest slices are single-listing rescuers (AUC ',
-      `${Number((slices.find((s) => /single/i.test(s.group)) || {}).auc || 0.735).toFixed(3)}) and listings without a photo (`,
-      `${Number((slices.find((s) => /no photo/i.test(s.group)) || {}).auc || 0.697).toFixed(3)}). `,
-      'Rescuer load is the strongest feature, so a rescuer with one listing has less signal to lean on.'));
+      `${Number((slices.find((s) => /single|1 listing/i.test(s.group)) || {}).auc || 0.752).toFixed(3)}) and listings without a photo (`,
+      `${Number((slices.find((s) => /no photo/i.test(s.group)) || {}).auc || 0.716).toFixed(3)}). `,
+      'Listing age and rescuer load are the strongest signals, so a rescuer with one listing has less context to lean on.'));
 
   /* ---------------------------------------------------------------- pawpularity */
   const sectionPaw = el('section', { class: 'about-section', 'aria-labelledby': 'about-pawpularity' },
@@ -327,7 +328,7 @@ export async function renderAbout(root, ctx) {
           keyfig('Total', `USD ${totalUsd[0]}–${totalUsd[1]}`, 'about USD 0.01 per active user per month'),
           keyfig('Compute per 1,000 users', `${Number(dep.monthly_cpu_sec_per_1000_users || 0)} s CPU/month`, `${dep.monthly_scorings_per_1000_users || 20000} scorings at ${dep.latency_ms_per_1000 || 20} ms / 1,000`)),
         el('p', { class: 'small muted' },
-          `The LightGBM booster is ${dep.size_kb || 775} KB; the ONNX photo encoder adds about 16 MB and only runs when a fresh listing includes a photo. The feed itself already has cached scores, so it costs a SQLite query.`)),
+          `The XGBoost booster is ${dep.size_kb || 2020} KB; the ONNX photo encoder adds about 16 MB and only runs when a fresh listing includes a photo. The feed itself already has cached scores, so it costs a SQLite query.`)),
       el('div', { class: 'card info-card' },
         el('h3', null, `Raised at 1,000 active users`),
         el('p', null,

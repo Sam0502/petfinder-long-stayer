@@ -90,7 +90,8 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # degrade gracefully: catalog + ledger still work
         model_err = f'{type(exc).__name__}: {exc}'
         log.exception('model bundle failed to load; /api/score disabled')
-    model_path = settings.bundle_dir / 'long_stay_model.txt'
+    rb = _read_json(settings.bundle_dir / 'risk_bundle.json')
+    model_path = settings.bundle_dir / rb.get('model_file', 'long_stay_model.json')
     sha = _file_sha256(model_path) if model_path.exists() else 'missing'
     app.state.svc = svc
     app.state.model_sha256 = sha

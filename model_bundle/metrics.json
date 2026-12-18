@@ -1,6 +1,6 @@
 {
-  "bundle_version": "long-stay-v1.0",
-  "created_utc": "2026-12-16T16:13:10+00:00",
+  "bundle_version": "long-stay-v1.1",
+  "created_utc": "2026-12-17T09:42:36+00:00",
   "target": "long_stay = 1 when AdoptionSpeed == 4 (not adopted within 100 days)",
   "data": {
     "train_listings": 14993,
@@ -13,11 +13,11 @@
     "photo_coverage_pct": 97.7,
     "sentiment_coverage_pct": 96.3,
     "pawpularity_photos": 9912,
-    "features": 108
+    "features": 195
   },
   "validation": {
-    "grouped_auc": 0.7839,
-    "grouped_auc_sd": 0.0026,
+    "grouped_auc": 0.8017,
+    "grouped_auc_sd": 0.002,
     "n_folds": 5,
     "repeats": [
       42,
@@ -31,11 +31,20 @@
     "single_split_grouped_ref_auc": 0.7663,
     "age_only_auc": 0.6431,
     "photos_only_auc": 0.58,
-    "local_oof_recompute_auc": 0.7835,
-    "local_oof_recompute_sd": 0.0015,
-    "local_oof_trees_mean": 449.0,
-    "local_vs_kaggle_booster_corr": 0.997188,
-    "local_vs_kaggle_booster_mean_abs_diff": 0.01163
+    "local_oof_recompute_auc": 0.8017,
+    "local_oof_recompute_sd": 0.002,
+    "local_oof_per_seed_auc": [
+      0.8006,
+      0.8044,
+      0.7999
+    ],
+    "local_oof_trees_mean": 622.0,
+    "notebook_grouped_auc": 0.8024,
+    "notebook_grouped_auc_sd": 0.001,
+    "notebook_lgbm_baseline_auc": 0.7836,
+    "notebook_lgbm_baseline_sd": 0.002,
+    "local_vs_kaggle_booster_corr": null,
+    "local_vs_kaggle_booster_mean_abs_diff": null
   },
   "ablation": [
     {
@@ -46,27 +55,33 @@
     },
     {
       "model": "+ description sentiment",
-      "auc": 0.7617,
+      "auc": 0.7621,
       "std": 0.0019,
-      "gain": -0.0005
+      "gain": -0.0001
     },
     {
       "model": "+ first-photo Vision labels/colours",
-      "auc": 0.7727,
-      "std": 0.0012,
-      "gain": 0.0111
+      "auc": 0.7718,
+      "std": 0.0009,
+      "gain": 0.0097
     },
     {
       "model": "+ description TF-IDF (SVD 20)",
-      "auc": 0.7673,
-      "std": 0.0051,
-      "gain": -0.0055
+      "auc": 0.7676,
+      "std": 0.005,
+      "gain": -0.0042
     },
     {
       "model": "+ first-photo embedding (PCA 32)",
-      "auc": 0.7839,
-      "std": 0.0026,
-      "gain": 0.0167
+      "auc": 0.7836,
+      "std": 0.002,
+      "gain": 0.016
+    },
+    {
+      "model": "+ rescuer profile, engineered features, mean4 photos, XGBoost (shipped)",
+      "auc": 0.8017,
+      "std": 0.002,
+      "gain": 0.0181
     }
   ],
   "image_only_logistic_auc": {
@@ -77,106 +92,106 @@
     {
       "decile": 1,
       "listings": 1500,
-      "actual_pct": 2.267,
-      "predicted_pct": 4.085
+      "actual_pct": 1.5,
+      "predicted_pct": 2.6
     },
     {
       "decile": 2,
       "listings": 1499,
-      "actual_pct": 7.472,
-      "predicted_pct": 8.047
+      "actual_pct": 4.9,
+      "predicted_pct": 5.5
     },
     {
       "decile": 3,
       "listings": 1499,
-      "actual_pct": 10.073,
-      "predicted_pct": 11.625
+      "actual_pct": 8.3,
+      "predicted_pct": 8.6
     },
     {
       "decile": 4,
       "listings": 1499,
-      "actual_pct": 13.742,
-      "predicted_pct": 15.461
+      "actual_pct": 14.3,
+      "predicted_pct": 12.4
     },
     {
       "decile": 5,
       "listings": 1500,
-      "actual_pct": 20.733,
-      "predicted_pct": 19.93
+      "actual_pct": 20.8,
+      "predicted_pct": 17.1
     },
     {
       "decile": 6,
       "listings": 1499,
-      "actual_pct": 24.95,
-      "predicted_pct": 25.239
+      "actual_pct": 25.8,
+      "predicted_pct": 23.0
     },
     {
       "decile": 7,
       "listings": 1499,
-      "actual_pct": 33.222,
-      "predicted_pct": 31.55
+      "actual_pct": 34.6,
+      "predicted_pct": 30.4
     },
     {
       "decile": 8,
       "listings": 1499,
-      "actual_pct": 43.963,
-      "predicted_pct": 39.313
+      "actual_pct": 43.0,
+      "predicted_pct": 40.1
     },
     {
       "decile": 9,
       "listings": 1499,
-      "actual_pct": 54.903,
-      "predicted_pct": 49.806
+      "actual_pct": 55.4,
+      "predicted_pct": 52.7
     },
     {
       "decile": 10,
       "listings": 1500,
-      "actual_pct": 68.6,
-      "predicted_pct": 66.621
+      "actual_pct": 71.1,
+      "predicted_pct": 71.1
     }
   ],
   "slices": [
     {
       "group": "Dogs",
       "listings": 8132,
-      "long_stay_rate_pct": 30,
-      "auc": 0.792
+      "long_stay_rate_pct": 29.7,
+      "auc": 0.808
     },
     {
       "group": "Cats",
       "listings": 6861,
-      "long_stay_rate_pct": 26,
-      "auc": 0.789
+      "long_stay_rate_pct": 26.0,
+      "auc": 0.803
     },
     {
-      "group": "Age 0\u20133 months",
+      "group": "Age 0–3 months",
       "listings": 7952,
-      "long_stay_rate_pct": 18,
-      "auc": 0.79
+      "long_stay_rate_pct": 18.5,
+      "auc": 0.803
     },
     {
       "group": "Age 4+ months",
       "listings": 7041,
-      "long_stay_rate_pct": 39,
-      "auc": 0.744
+      "long_stay_rate_pct": 38.8,
+      "auc": 0.769
     },
     {
       "group": "Rescuer with 1 listing",
       "listings": 3783,
-      "long_stay_rate_pct": 44,
-      "auc": 0.735
+      "long_stay_rate_pct": 43.7,
+      "auc": 0.752
     },
     {
       "group": "Rescuer with 20+ listings",
       "listings": 4479,
-      "long_stay_rate_pct": 18,
-      "auc": 0.786
+      "long_stay_rate_pct": 17.8,
+      "auc": 0.822
     },
     {
       "group": "No photos",
       "listings": 341,
-      "long_stay_rate_pct": 62,
-      "auc": 0.697
+      "long_stay_rate_pct": 62.5,
+      "auc": 0.716
     }
   ],
   "pawpularity": {
@@ -188,83 +203,83 @@
     "embedding_ridge_corr": 0.46
   },
   "deployment": {
-    "n_trees": 440,
-    "size_kb": 775,
-    "latency_ms_per_1000": 20.0,
-    "microseconds_per_listing": 20,
+    "n_trees": 622,
+    "size_kb": 2036.0,
+    "latency_ms_per_1000": 17.6,
+    "microseconds_per_listing": 17.6,
     "monthly_scorings_per_1000_users": 20000,
     "monthly_cpu_sec_per_1000_users": 0.4
   },
   "top_features_gain_pct": [
     [
-      "rescuer_listings",
-      15.2
-    ],
-    [
       "age_months",
-      12.4
+      6.2
     ],
     [
-      "mixed_breed",
-      5.2
+      "rescuer_listings",
+      5.6
     ],
     [
-      "img_pc4",
-      3.9
-    ],
-    [
-      "sterilized",
+      "e_breed_freq",
       3.5
     ],
     [
-      "meta_crop_height",
-      3.4
+      "e_not_sterilized",
+      2.7
     ],
     [
-      "img_pc5",
-      3.2
-    ],
-    [
-      "meta_max_label_score",
-      2.9
-    ],
-    [
-      "state",
+      "rp_mean_Age",
       2.6
     ],
     [
-      "meta_crop_area",
-      2.1
+      "rp_mean_mixed",
+      2.6
+    ],
+    [
+      "rp_age_minus_mean",
+      2.6
+    ],
+    [
+      "img_m4",
+      2.5
+    ],
+    [
+      "meta_crop_height",
+      2.2
+    ],
+    [
+      "rp_mean_PhotoAmt",
+      2.0
     ]
   ],
   "reason_example": {
     "pet_id": "79e5de9a7",
-    "risk_pct": 93.0,
+    "risk_pct": 94.5,
     "actually_long_stay": 0,
     "reasons": [
       {
         "text": "Age: 24 months",
-        "contribution": 0.586
-      },
-      {
-        "text": "Mixed breed",
-        "contribution": 0.454
-      },
-      {
-        "text": "Quantity: 20 animals in the listing",
-        "contribution": 0.398
+        "contribution": 0.324
       },
       {
         "text": "State: Negeri Sembilan",
-        "contribution": 0.321
+        "contribution": 0.319
       },
       {
-        "text": "Photo crop height",
-        "contribution": 0.273
+        "text": "Not flagged unsterilised",
+        "contribution": 0.232
       },
       {
-        "text": "First-photo appearance pattern",
-        "contribution": 0.212
+        "text": "Average animals per listing for this rescuer: 15.2",
+        "contribution": 0.22
+      },
+      {
+        "text": "Description wording pattern",
+        "contribution": -0.097
+      },
+      {
+        "text": "Multi-photo appearance pattern",
+        "contribution": -0.071
       }
     ]
   },
@@ -291,18 +306,19 @@
   },
   "runtime": {
     "notebook_compute": "Tesla T4",
-    "internet": "on \u2014 used only to download the 20.5 MB EfficientNet-B0 weights",
+    "internet": "on — used only to download the 20.5 MB EfficientNet-B0 weights",
     "json_parse_sec": 141,
     "adoption_photos_sec": 172,
     "adoption_photos": 14652,
-    "pawpularity_photos_sec": 191,
+    "pawpularity_photos_sec": 139,
     "pawpularity_photos": 9912
   },
   "limitations": [
     "Trained on ~15k historical Malaysian listings from one platform; performance on other rescuer populations and species is unverified.",
     "The score ranks risk; it does not show that sponsorship causes faster adoption. That needs an A/B test.",
     "The image lift depends on an ImageNet-pretrained EfficientNet-B0; a domain-tuned encoder could do better.",
-    "The riskiest decile is 68.6% long-stay, so roughly one in three pets there is still adopted within 100 days.",
-    "Weaker slices: single-listing rescuers (AUC 0.735) and no-photo listings (0.697)."
+    "The riskiest decile is 71.1% long-stay, so roughly one in three pets there is still adopted within 100 days.",
+    "Rescuer profile features use a snapshot of the rescuer's listings; a brand-new rescuer with one listing falls back to a single-row profile and scores weaker (see slices).",
+    "Weak slices: single-listing rescuers and no-photo listings (see slices)."
   ]
 }

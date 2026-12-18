@@ -219,11 +219,11 @@ function notThis(pet) {
       el('ul', null,
         el('li', null, 'A ranking signal: how similar historical listings turned out after 100 days.'),
         el('li', null, 'A triage aid for rescuers, and a guide for donors on where to look first.'),
-        el('li', null, 'Built only from listing facts, description text and the first photo — never from live PetFinder.my queries.'))),
+        el('li', null, 'Built only from listing facts, description text, photos and a label-free rescuer snapshot profile — never from live PetFinder.my queries.'))),
     el('div', { class: 'isnot isnot--isnot' },
       el('h4', null, 'What it is not'),
       el('ul', null,
-        el('li', null, 'A guarantee that this pet will or won’t be adopted — the riskiest decile is 68.6% long-stay, so about one in three is adopted within 100 days.'),
+        el('li', null, 'A guarantee that this pet will or won’t be adopted — the riskiest decile is 71.1% long-stay, so about three in ten are adopted within 100 days.'),
         el('li', null, 'A causal claim: sponsorship has not been shown to speed up adoption; that needs an A/B test.'),
         el('li', null, 'A verdict on this pet’s worth or on the rescuer’s effort.'))));
 }

@@ -1,4 +1,8 @@
-"""Reproduce the starter notebook's rescuer-grouped long-stay baseline on the downloaded data.
+"""Legacy baseline: reproduce the early notebook's rescuer-grouped LightGBM long-stay model.
+
+This is an exploration/reference script for the 108-feature LightGBM baseline, not the
+shipped serving model. The shipped bundle is the 195-feature XGBoost model built by
+`scripts/build_serving_bundle.py` and served from `app/`.
 
 Usage: python train_baseline.py
 Outputs: artifacts/long_stay_model.txt, artifacts/long_stay_risk_oof.csv, prints metrics.

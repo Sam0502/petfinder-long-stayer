@@ -52,21 +52,93 @@ def to_py(v):
     return v
 
 
-def first_test_photo(pet_id, photo_amt):
+def clear_first_photo(pet_id, photo_amt):
+    """First existing photo path for the test listing (for the catalog card assets)."""
     for suffix in range(1, int(photo_amt) + 1):
         p = DATA / 'test_images' / f'{pet_id}-{suffix}.jpg'
         if p.exists():
-            return str(p)
+            return p
     return None
 
 
-def load_preprocessed(path):
+def load_aligned(path, pet_ids):
+    """Load cached ONNX embeddings (ids, X) aligned to ``pet_ids`` -> (X, have)."""
+    z = np.load(path, allow_pickle=True)
+    ids, Xz = [str(i) for i in z['ids']], np.asarray(z['X'], dtype=np.float32)
+    pos = {pid: i for i, pid in enumerate(ids)}
+    X = np.full((len(pet_ids), Xz.shape[1] if Xz.ndim == 2 else 1280), np.nan, np.float32)
+    have = np.zeros(len(pet_ids), bool)
+    for k, pid in enumerate(pet_ids):
+        j = pos.get(str(pid))
+        if j is not None:
+            X[k] = Xz[j]
+            have[k] = True
+    return X, have
+
+
+def build_test_embedding_caches(svc, test):
+    """Compute first-photo + mean-of-up-to-4-photo ONNX embeddings for the test split.
+
+    Written once to data/adoption/test_image_features.npz and
+    data/adoption/test_multi_photo_embeddings_mean4.npz so reruns are instant.
+    """
     from PIL import Image
-    try:
-        with Image.open(path) as im:
-            return preprocess_pil_for_embed(im)
-    except Exception:
-        return None
+    t0 = time.time()
+    items = []
+    for pid, amt in zip(test.PetID, test.PhotoAmt):
+        taken = 0
+        for suffix in range(1, int(amt) + 1):
+            p = DATA / 'test_images' / f'{pid}-{suffix}.jpg'
+            if p.exists():
+                items.append((str(pid), p))
+                taken += 1
+                if taken >= 4:
+                    break
+    print(f'  embedding {len(items):,} test photos (up to 4 per listing, CPU ONNX) ...', flush=True)
+
+    def prep_one(path):
+        try:
+            with Image.open(path) as im:
+                return preprocess_pil_for_embed(im)
+        except Exception:
+            return None
+
+    arrs = []
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        arrs = list(ex.map(prep_one, [p for _, p in items]))
+    sess = svc._session()
+    emb = np.zeros((len(items), 1280), np.float32)
+    valid = np.array([a is not None for a in arrs])
+    idx_valid = np.where(valid)[0]
+    for s in range(0, len(idx_valid), 64):
+        batch = idx_valid[s:s + 64]
+        emb[batch] = embed_batch_onnx(sess, [arrs[k] for k in batch])
+    print(f'  embedded {len(idx_valid):,}/{len(items):,} photos in {time.time() - t0:.0f}s')
+
+    # mean of up to 4 photos per listing, preserving test order
+    sums, counts, first_row = {}, {}, {}
+    for k, (pid, _) in enumerate(items):
+        if not valid[k]:
+            continue
+        if pid not in sums:
+            sums[pid] = emb[k].astype(np.float64)
+            counts[pid] = 1
+            first_row[pid] = emb[k]
+        else:
+            sums[pid] += emb[k]
+            counts[pid] += 1
+    ids_m, X_m, ids_f, X_f = [], [], [], []
+    for pid in test.PetID.astype(str):
+        if pid in sums:
+            ids_m.append(pid)
+            X_m.append((sums[pid] / counts[pid]).astype(np.float32))
+            ids_f.append(pid)
+            X_f.append(first_row[pid])
+    np.savez_compressed(DATA / 'test_image_features.npz',
+                        ids=np.array(ids_f), X=np.stack(X_f).astype(np.float32))
+    np.savez_compressed(DATA / 'test_multi_photo_embeddings_mean4.npz',
+                        ids=np.array(ids_m), X=np.stack(X_m).astype(np.float32))
+    print(f'  cached first-photo {len(ids_f):,} + mean4 {len(ids_m):,} test embeddings')
 
 
 def make_assets(args):
@@ -107,46 +179,21 @@ def main():
     print(f'  parsed in {time.time() - t0:.0f}s — sentiment coverage {(sent_te.sent_has_sentiment == 1).mean():.1%}, '
           f'metadata coverage {meta_te.meta_n_labels.notna().mean():.1%}')
 
-    print('== First-photo ONNX embeddings for the test split')
-    cache_path = DATA / 'test_image_features.npz'
-    photo_paths = [first_test_photo(pid, amt) for pid, amt in zip(test.PetID, test.PhotoAmt)]
-    ids_with_photo = [pid for pid, p in zip(test.PetID, photo_paths) if p]
-    print(f'  found first photos for {len(ids_with_photo):,}/{n:,} listings')
-    t0 = time.time()
-    with ThreadPoolExecutor(max_workers=8) as ex:
-        arrs = list(ex.map(load_preprocessed, [p for p in photo_paths if p]))
-    valid = [(pid, a) for pid, a in zip(ids_with_photo, arrs) if a is not None]
-    # one photo failed to decode: drop from ids + paths
-    failed = {pid for pid, a in zip(ids_with_photo, arrs) if a is None}
-    if failed:
-        for pid in failed:
-            k = test.index[test.PetID == pid][0]
-            photo_paths[k] = None
-    print(f'  preprocessed {len(valid):,} images in {time.time() - t0:.0f}s')
-    sess = svc._session()
-    X_list = []
-    t0 = time.time()
-    for s in range(0, len(valid), 32):
-        batch_arrs = [a for _, a in valid[s:s + 32]]
-        emb = embed_batch_onnx(sess, batch_arrs)
-        X_list.append(emb)
-    X_te_all = np.concatenate(X_list, axis=0).astype(np.float32)
-    ids_emb = np.array([pid for pid, _ in valid])
-    np.savez_compressed(cache_path, ids=ids_emb, X=X_te_all)
-    print(f'  embedded {len(valid):,} photos in {time.time() - t0:.0f}s -> cached {cache_path.name}')
-
-    pos = {pid: i for i, pid in enumerate(ids_emb)}
-    img_te = np.full((n, 1280), np.nan, np.float32)
-    have = np.zeros(n, bool)
-    for k, pid in enumerate(test.PetID):
-        j = pos.get(pid)
-        if j is not None:
-            img_te[k] = X_te_all[j]
-            have[k] = True
-    print(f'  photo coverage {have.mean():.1%} ({have.sum():,}/{n:,})')
+    print('== Photo embeddings for the test split (first photo + mean of up to 4 photos)')
+    cache_first = DATA / 'test_image_features.npz'
+    cache_multi = DATA / 'test_multi_photo_embeddings_mean4.npz'
+    if not (cache_first.exists() and cache_multi.exists()):
+        build_test_embedding_caches(svc, test)
+    photo_paths = [clear_first_photo(pid, amt) for pid, amt in zip(test.PetID, test.PhotoAmt)]
+    img_te, have = load_aligned(cache_first, test.PetID.astype(str))
+    mimg_te, mhave = load_aligned(cache_multi, test.PetID.astype(str))
+    print(f'  first-photo coverage {have.mean():.1%} ({have.sum():,}/{n:,}); '
+          f'mean4 coverage {mhave.mean():.1%} ({mhave.sum():,}/{n:,})')
 
     print('== Score all test listings')
-    X_te = svc.build_matrix(test, sent_te, meta_te, img_te, have, rescuer_counts=rescuer_counts)
+    X_te = svc.build_matrix(test, sent_te, meta_te, img_te, have, rescuer_counts=rescuer_counts,
+                            multi_embeddings=mimg_te, multi_have=mhave, snapshot_df=test)
+    assert X_te.shape == (n, 195), X_te.shape
     risk = svc.predict_matrix(X_te)
     ranks = np.empty(n, int)
     order = np.argsort(-risk, kind='stable')
@@ -202,45 +249,65 @@ def main():
         })
 
     # ------------------------------------------------------------------ catalog selection
-    chosen = []
-    seen = set()
+    # Keep the existing catalog's pet set when refreshing scores, so a model
+    # rebuild does not churn ~1,300 generated photo assets. Fresh builds fill
+    # the catalog from scratch with the band-weighted selection below.
+    existing_ids = []
+    catalog_path = BUNDLE / 'catalog.json'
+    if catalog_path.exists():
+        try:
+            prev = json.loads(catalog_path.read_text(encoding='utf-8'))
+            available = set(test.PetID.astype(str))
+            existing_ids = [str(p['id']) for p in prev.get('pets', []) if str(p.get('id')) in available]
+        except Exception:
+            existing_ids = []
 
-    def add(idx_iter):
-        for i in idx_iter:
-            i = int(i)
-            if i not in seen:
-                seen.add(i)
-                chosen.append(i)
+    if len(existing_ids) >= TARGET_CATALOG:
+        id_to_idx = {str(pid): i for i, pid in enumerate(test.PetID)}
+        chosen = list(dict.fromkeys(id_to_idx[pid] for pid in existing_ids[:TARGET_CATALOG]))
+        chosen = chosen[:TARGET_CATALOG]
+        demo_count = no_photo_count = perlis_count = None
+        print(f'  catalog: kept existing {len(chosen)}-pet membership to avoid asset churn')
+    else:
+        chosen = []
+        seen = set()
 
-    # all listings of the 8 demo rescuers
-    add(np.where(test.RescuerID.isin(demo_ids).values)[0])
-    demo_count = len(chosen)
-    # all no-photo listings (valuable edge case; no image cost)
-    add(np.where((test.PhotoAmt == 0).values)[0])
-    no_photo_count = len(chosen) - demo_count
-    # all Perlis listings (state unseen in training)
-    add(np.where((test.State == 41380).values)[0])
-    perlis_count = len(chosen) - demo_count - no_photo_count
+        def add(idx_iter):
+            for i in idx_iter:
+                i = int(i)
+                if i not in seen:
+                    seen.add(i)
+                    chosen.append(i)
 
-    rng = np.random.RandomState(SEED)
-    remaining = TARGET_CATALOG - len(chosen)
-    # fill proportionally to the test band distribution, random within each band
-    shares = {'critical': 0.10, 'high': 0.10, 'watch': 0.30, 'lower': 0.50}
-    used = 0
-    for band_key in ('critical', 'high', 'watch', 'lower'):
-        want = int(round(remaining * shares[band_key]))
-        if band_key == 'lower':
-            want = remaining - used
-        pool = np.where((bands == band_key) & (~np.isin(np.arange(n), list(seen))))[0]
-        take = rng.choice(pool, size=min(want, len(pool)), replace=False) if len(pool) else np.array([], int)
-        add(take)
-        used += len(take)
-    if len(chosen) < TARGET_CATALOG:
-        pool = np.where(~np.isin(np.arange(n), list(seen)))[0]
-        add(rng.choice(pool, size=min(TARGET_CATALOG - len(chosen), len(pool)), replace=False))
-    chosen = chosen[:TARGET_CATALOG]
-    print(f'  catalog: {len(chosen)} pets (demo rescuers {demo_count}, no-photo {no_photo_count}, perlis {perlis_count}, '
-          f'filled {len(chosen) - demo_count - no_photo_count - perlis_count})')
+        # all listings of the 8 demo rescuers
+        add(np.where(test.RescuerID.isin(demo_ids).values)[0])
+        demo_count = len(chosen)
+        # all no-photo listings (valuable edge case; no image cost)
+        add(np.where((test.PhotoAmt == 0).values)[0])
+        no_photo_count = len(chosen) - demo_count
+        # all Perlis listings (state unseen in training)
+        add(np.where((test.State == 41380).values)[0])
+        perlis_count = len(chosen) - demo_count - no_photo_count
+
+        rng = np.random.RandomState(SEED)
+        remaining = TARGET_CATALOG - len(chosen)
+        # fill proportionally to the test band distribution, random within each band
+        shares = {'critical': 0.10, 'high': 0.10, 'watch': 0.30, 'lower': 0.50}
+        used = 0
+        for band_key in ('critical', 'high', 'watch', 'lower'):
+            want = int(round(remaining * shares[band_key]))
+            if band_key == 'lower':
+                want = remaining - used
+            pool = np.where((bands == band_key) & (~np.isin(np.arange(n), list(seen))))[0]
+            take = rng.choice(pool, size=min(want, len(pool)), replace=False) if len(pool) else np.array([], int)
+            add(take)
+            used += len(take)
+        if len(chosen) < TARGET_CATALOG:
+            pool = np.where(~np.isin(np.arange(n), list(seen)))[0]
+            add(rng.choice(pool, size=min(TARGET_CATALOG - len(chosen), len(pool)), replace=False))
+        chosen = chosen[:TARGET_CATALOG]
+        print(f'  catalog: {len(chosen)} pets (demo rescuers {demo_count}, no-photo {no_photo_count}, perlis {perlis_count}, '
+              f'filled {len(chosen) - demo_count - no_photo_count - perlis_count})')
 
     print('== Reasons for catalog pets')
     X_sel = X_te.iloc[chosen].reset_index(drop=True)
@@ -321,10 +388,12 @@ def main():
     band_counts = {k: sum(1 for p in pets if p['band'] == k) for k in ('critical', 'high', 'watch', 'lower')}
     species_counts = {'dog': sum(1 for p in pets if p['species'] == 'dog'),
                       'cat': sum(1 for p in pets if p['species'] == 'cat')}
+    metrics = json.loads((BUNDLE / 'metrics.json').read_text(encoding='utf-8'))
+    version = metrics.get('bundle_version', 'long-stay-v1.1')
     catalog = {
         'generated_utc': datetime.now(timezone.utc).isoformat(timespec='seconds'),
-        'source': 'competition test split (3,972 listings), scored with long-stay-v1.0',
-        'bundle_version': 'long-stay-v1.0',
+        'source': f'competition test split (3,972 listings), scored with {version}',
+        'bundle_version': version,
         'n_scored_test': n, 'n_pets': len(pets),
         'stats': {
             'by_band': band_counts, 'by_species': species_counts,

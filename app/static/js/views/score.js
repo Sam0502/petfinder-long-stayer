@@ -478,7 +478,7 @@ export async function renderScore(root, ctx) {
       el('p', { class: 'eyebrow' }, 'Try the model'),
       el('h1', null, 'Score a fresh listing'),
       el('p', { class: 'lead' },
-        'Fill in a listing the way a rescuer would and the same LightGBM bundle used by the feed scores it. ' +
+        'Fill in a listing the way a rescuer would and the same XGBoost model bundle used by the feed scores it. ' +
         'You get a risk percentage, its band, the factors that moved it and how long scoring took.')),
     el('div', { class: 'notice notice--info', role: 'note' },
       el('p', null, el('strong', null, 'Private by design. '),

@@ -1,12 +1,15 @@
 """Feature engineering shared by the bundle-export script and the serving app.
 
 Everything here mirrors the Kaggle notebook ``petfinder-long-stay-model.ipynb``
-(cells 7, 9, 11, 15 and 20):
+(cells 7, 9, 11, 15, 20 and Section 10):
 
 * base listing + rescuer features (`build_base` in the notebook)
 * sentiment + first-photo Vision JSON features (parsed from the competition JSONs)
 * description TF-IDF (1-2 grams, min_df=5, max_features=20000, sublinear) -> SVD 20
 * first-photo EfficientNet-B0 embedding (1280-d) -> PCA 32 (zeros when no photo)
+* rescuer snapshot profile (18 features, aggregated from the listings snapshot)
+* engineered listing + description features (37 features, row content only)
+* mean of up to 4 photos per listing -> PCA 32 (zeros when no photo)
 
 The fitted text/image transforms live in ``model_bundle/preprocessors.joblib``
 and are fit on the training split only (unsupervised, no labels involved).
@@ -23,9 +26,11 @@ import pandas as pd
 SEED = 42
 N_FOLDS = 5
 N_IMAGE_PCS = 32
+N_MULTI_PCS = 32
 N_TEXT_SVDS = 20
 
-# LightGBM Booster stores the pandas category list it was trained with.
+# State category list shared by preprocessors.joblib and the XGBoost booster
+# (trained with enable_categorical=True).
 STATE_CATEGORIES = [41324, 41325, 41326, 41327, 41330, 41332, 41335, 41336,
                     41342, 41345, 41361, 41367, 41401, 41415]
 
@@ -51,7 +56,26 @@ META_COLUMNS = [
 ]
 TEXT_SVD_COLUMNS = [f'txt_svd{k}' for k in range(N_TEXT_SVDS)]
 IMAGE_PC_COLUMNS = [f'img_pc{k}' for k in range(N_IMAGE_PCS)]
-FEATURE_COLUMNS = BASE_COLUMNS + SENT_COLUMNS + META_COLUMNS + TEXT_SVD_COLUMNS + IMAGE_PC_COLUMNS
+PROFILE_COLUMNS = [
+    'rp_n', 'rp_mean_has_photo', 'rp_mean_PhotoAmt', 'rp_mean_Age', 'rp_mean_is_dog',
+    'rp_mean_mixed', 'rp_mean_Fee', 'rp_mean_Quantity', 'rp_mean_desc_words',
+    'rp_mean_steril_yes', 'rp_mean_vacc_yes', 'rp_mean_has_name',
+    'rp_max_age', 'rp_min_photos', 'rp_n_states',
+    'rp_age_minus_mean', 'rp_photos_minus_mean', 'rp_desc_minus_mean',
+]
+ENGINEERED_COLUMNS = [
+    'e_is_free', 'e_is_group', 'e_fee_per_animal', 'e_photos_per_animal', 'e_no_photo',
+    'e_one_photo', 'e_log_age', 'e_log_rescuer_listings', 'e_rescuer_single', 'e_care_yes',
+    'e_care_unknown', 'e_not_vaccinated', 'e_not_dewormed', 'e_not_sterilized',
+    'e_health_issue', 'e_state_freq', 'e_breed_freq', 'e_name_len', 'e_desc_chars',
+    'e_desc_words_calc', 'e_desc_avg_word_len', 'e_desc_digits', 'e_desc_exclaim',
+    'e_desc_question', 'e_desc_newlines', 'e_desc_upper_ratio', 'e_desc_non_ascii',
+    'e_kw_contact', 'e_kw_urgent', 'e_kw_free', 'e_kw_adopt', 'e_kw_kitten', 'e_kw_puppy',
+    'e_kw_kids', 'e_kw_litter', 'e_kw_indoor', 'e_kw_pure',
+]
+MULTI_PC_COLUMNS = [f'img_m{k}' for k in range(N_MULTI_PCS)]
+FEATURE_COLUMNS = (BASE_COLUMNS + SENT_COLUMNS + META_COLUMNS + TEXT_SVD_COLUMNS
+                   + IMAGE_PC_COLUMNS + PROFILE_COLUMNS + ENGINEERED_COLUMNS + MULTI_PC_COLUMNS)
 
 # Raw listing columns needed to build features (same schema as the competition CSVs).
 LISTING_COLUMNS = [
@@ -210,9 +234,141 @@ def build_base_frame(df, rescuer_counts):
     })[BASE_COLUMNS]
 
 
+# --------------------------------------------------------------------------- snapshot profile
+def rescuer_profile_features(frame):
+    """Aggregate listing attributes per rescuer across the snapshot (no labels; notebook §10.3)."""
+    f = frame.reset_index(drop=True)
+    words = f.Description.fillna('').astype(str).str.split().str.len().astype(float)
+    tmp = pd.DataFrame({
+        'RescuerID': f.RescuerID.values,
+        'has_photo': (f.PhotoAmt > 0).astype(float).values,
+        'PhotoAmt': f.PhotoAmt.astype(float).values,
+        'Age': f.Age.astype(float).values,
+        'is_dog': (f.Type == 1).astype(float).values,
+        'mixed': (f.Breed1 == 307).astype(float).values,
+        'Fee': f.Fee.astype(float).values,
+        'Quantity': f.Quantity.astype(float).values,
+        'desc_words': words.values,
+        'steril_yes': (f.Sterilized == 1).astype(float).values,
+        'vacc_yes': (f.Vaccinated == 1).astype(float).values,
+        'has_name': f.Name.notna().astype(float).values,
+    })
+    g = tmp.groupby('RescuerID', sort=False)
+    out = pd.DataFrame(index=np.arange(len(f)))
+    out['rp_n'] = g['has_photo'].transform('size').values
+    for col in ['has_photo', 'PhotoAmt', 'Age', 'is_dog', 'mixed', 'Fee', 'Quantity',
+                'desc_words', 'steril_yes', 'vacc_yes', 'has_name']:
+        out[f'rp_mean_{col}'] = g[col].transform('mean').values
+    out['rp_max_age'] = g['Age'].transform('max').values
+    out['rp_min_photos'] = g['PhotoAmt'].transform('min').values
+    out['rp_n_states'] = pd.Series(f.State.values).groupby(f.RescuerID.values).transform('nunique').values
+    out['rp_age_minus_mean'] = f.Age.astype(float).values - out['rp_mean_Age'].values
+    out['rp_photos_minus_mean'] = f.PhotoAmt.astype(float).values - out['rp_mean_PhotoAmt'].values
+    out['rp_desc_minus_mean'] = words.values - out['rp_mean_desc_words'].values
+    out.index = frame.index
+    return out[PROFILE_COLUMNS]
+
+
+_NON_MEAN_PROFILE_COLUMNS = [
+    'rp_n', 'rp_mean_has_photo', 'rp_mean_PhotoAmt', 'rp_mean_Age', 'rp_mean_is_dog',
+    'rp_mean_mixed', 'rp_mean_Fee', 'rp_mean_Quantity', 'rp_mean_desc_words',
+    'rp_mean_steril_yes', 'rp_mean_vacc_yes', 'rp_mean_has_name',
+    'rp_max_age', 'rp_min_photos', 'rp_n_states',
+]
+
+
+def profile_from_snapshot(listings_df, snapshot_df=None):
+    """Rescuer profile for ``listings_df`` using all listings in ``snapshot_df``.
+
+    When no separate snapshot is supplied the rows themselves are the snapshot
+    (the training/evaluation and catalog-batch case). The rescuer-level aggregates
+    come from the snapshot; the three "this listing minus rescuer mean" columns
+    use each listing's own values.
+    """
+    if snapshot_df is None:
+        return rescuer_profile_features(listings_df)
+    snap = snapshot_df.reset_index(drop=True)
+    snap_rp = rescuer_profile_features(snap)
+    table = pd.DataFrame({'RescuerID': snap.RescuerID.values})
+    for c in _NON_MEAN_PROFILE_COLUMNS:
+        table[c] = snap_rp[c].values
+    table = table.drop_duplicates('RescuerID').set_index('RescuerID')
+    rescuers = listings_df.RescuerID.values
+    out = pd.DataFrame(index=np.arange(len(listings_df)), dtype=float)
+    for c in _NON_MEAN_PROFILE_COLUMNS:
+        out[c] = table[c].reindex(rescuers).to_numpy(dtype=float)
+    missing = out['rp_n'].isna().to_numpy()
+    if missing.any():
+        sub = listings_df.loc[missing].reset_index(drop=True)
+        sub_rp = rescuer_profile_features(sub)
+        for c in PROFILE_COLUMNS:
+            out.loc[missing, c] = sub_rp[c].to_numpy(dtype=float)
+    words = listings_df.Description.fillna('').astype(str).str.split().str.len().astype(float).values
+    out['rp_age_minus_mean'] = listings_df.Age.astype(float).values - out['rp_mean_Age'].to_numpy(dtype=float)
+    out['rp_photos_minus_mean'] = listings_df.PhotoAmt.astype(float).values - out['rp_mean_PhotoAmt'].to_numpy(dtype=float)
+    out['rp_desc_minus_mean'] = words - out['rp_mean_desc_words'].to_numpy(dtype=float)
+    out.index = listings_df.index
+    return out[PROFILE_COLUMNS]
+
+
+# --------------------------------------------------------------------------- engineered features
+def engineered_features(df, rescuer_counts, state_freq, breed_freq):
+    """Listing/description features from row content only (notebook §10.2)."""
+    df = df.reset_index(drop=True)
+    t = df.Description.fillna('').astype(str).str.lower()
+    raw = df.Description.fillna('').astype(str)
+    words = t.str.split()
+    rc = df.RescuerID.map(rescuer_counts).fillna(1)
+    state_map = state_freq if isinstance(state_freq, pd.Series) else pd.Series(state_freq or {})
+    breed_map = breed_freq if isinstance(breed_freq, pd.Series) else pd.Series(breed_freq or {})
+    out = pd.DataFrame(index=np.arange(len(df)))
+    out['e_is_free'] = (df.Fee == 0).astype(int)
+    out['e_is_group'] = (df.Quantity > 1).astype(int)
+    out['e_fee_per_animal'] = df.Fee / df.Quantity.clip(lower=1)
+    out['e_photos_per_animal'] = df.PhotoAmt / df.Quantity.clip(lower=1)
+    out['e_no_photo'] = (df.PhotoAmt == 0).astype(int)
+    out['e_one_photo'] = (df.PhotoAmt == 1).astype(int)
+    out['e_log_age'] = np.log1p(df.Age)
+    out['e_log_rescuer_listings'] = np.log1p(rc)
+    out['e_rescuer_single'] = (rc == 1).astype(int)
+    care = df[['Vaccinated', 'Dewormed', 'Sterilized']]
+    out['e_care_yes'] = (care == 1).sum(axis=1)
+    out['e_care_unknown'] = (care == 3).sum(axis=1)
+    out['e_not_vaccinated'] = (df.Vaccinated == 2).astype(int)
+    out['e_not_dewormed'] = (df.Dewormed == 2).astype(int)
+    out['e_not_sterilized'] = (df.Sterilized == 2).astype(int)
+    out['e_health_issue'] = (df.Health > 1).astype(int)
+    out['e_state_freq'] = df.State.map(state_map).fillna(0)
+    out['e_breed_freq'] = df.Breed1.map(breed_map).fillna(0)
+    out['e_name_len'] = df.Name.fillna('').astype(str).str.len()
+    out['e_desc_chars'] = t.str.len()
+    out['e_desc_words_calc'] = words.str.len()
+    out['e_desc_avg_word_len'] = (out['e_desc_chars'] / out['e_desc_words_calc'].clip(lower=1)).round(3)
+    out['e_desc_digits'] = t.str.count(r'\d')
+    out['e_desc_exclaim'] = raw.str.count('!')
+    out['e_desc_question'] = raw.str.count(r'\?')
+    out['e_desc_newlines'] = raw.str.count('\n')
+    out['e_desc_upper_ratio'] = raw.map(lambda s: sum(ch.isupper() for ch in s) / max(len(s), 1))
+    out['e_desc_non_ascii'] = raw.map(lambda s: sum(ord(ch) > 127 for ch in s))
+    out['e_kw_contact'] = t.str.contains(r'whatsapp|wa\.me|http|www\.|\bcall\b|contact|\bpm\b|\bdm\b|\b01\d', regex=True).astype(int)
+    out['e_kw_urgent'] = t.str.contains(r'urgent|asap|last chance|euthan|deadline', regex=True).astype(int)
+    out['e_kw_free'] = t.str.contains(r'\bfree\b', regex=True).astype(int)
+    out['e_kw_adopt'] = t.str.contains(r'adopt', regex=True).astype(int)
+    out['e_kw_kitten'] = t.str.contains(r'kitten', regex=True).astype(int)
+    out['e_kw_puppy'] = t.str.contains(r'puppy', regex=True).astype(int)
+    out['e_kw_kids'] = t.str.contains(r'kids|children|family', regex=True).astype(int)
+    out['e_kw_litter'] = t.str.contains(r'litter|siblings?', regex=True).astype(int)
+    out['e_kw_indoor'] = t.str.contains(r'indoor|apartment', regex=True).astype(int)
+    out['e_kw_pure'] = t.str.contains(r'pure\s*breed|pedigree', regex=True).astype(int)
+    return out[ENGINEERED_COLUMNS]
+
+
 # --------------------------------------------------------------------------- preprocessors
-def fit_preprocessors(descriptions_lower, embeddings, have_photo, state_categories=STATE_CATEGORIES):
-    """Fit TF-IDF+SVD(20) on lowercased descriptions and PCA(32) on train photo embeddings."""
+def fit_preprocessors(descriptions_lower, embeddings, have_photo,
+                      multi_embeddings=None, multi_have=None,
+                      listings_df=None, state_categories=STATE_CATEGORIES):
+    """Fit TF-IDF+SVD(20), photo PCA(32) x2 (first photo, mean of up to 4 photos) and
+    the state/breed frequency tables used by the engineered features."""
     from sklearn.decomposition import PCA, TruncatedSVD
     from sklearn.feature_extraction.text import TfidfVectorizer
 
@@ -220,15 +376,30 @@ def fit_preprocessors(descriptions_lower, embeddings, have_photo, state_categori
     A = vec.fit_transform(descriptions_lower)
     svd = TruncatedSVD(n_components=N_TEXT_SVDS, random_state=SEED).fit(A)
     have_photo = np.asarray(have_photo, dtype=bool)
-    pca = PCA(n_components=N_IMAGE_PCS, random_state=SEED).fit(np.nan_to_num(embeddings[have_photo], nan=0.0))
+    pca = PCA(n_components=N_IMAGE_PCS, random_state=SEED).fit(
+        np.nan_to_num(np.asarray(embeddings, dtype=np.float32)[have_photo], nan=0.0))
+    pca_multi = None
+    if multi_embeddings is not None and multi_have is not None:
+        mh = np.asarray(multi_have, dtype=bool)
+        if mh.any():
+            pca_multi = PCA(n_components=N_MULTI_PCS, random_state=SEED).fit(
+                np.nan_to_num(np.asarray(multi_embeddings, dtype=np.float32)[mh], nan=0.0))
+    state_freq, breed_freq = {}, {}
+    if listings_df is not None:
+        state_freq = {int(k): int(v) for k, v in listings_df.State.value_counts().items()}
+        breed_freq = {int(k): int(v) for k, v in listings_df.Breed1.value_counts().items()}
     return {
         'tfidf': vec,
         'svd': svd,
         'pca_img': pca,
+        'pca_multi': pca_multi,
+        'state_freq': state_freq,
+        'breed_freq': breed_freq,
         'state_categories': [int(c) for c in state_categories],
         'seed': SEED,
         'n_text_svds': N_TEXT_SVDS,
         'n_image_pcs': N_IMAGE_PCS,
+        'n_multi_pcs': N_MULTI_PCS,
     }
 
 
@@ -250,24 +421,57 @@ def transform_images(prep, embeddings, have_photo):
     return out
 
 
-def assemble_feature_frame(base_df, sent_df, meta_df, txt_svd, img_pcs, state_categories=STATE_CATEGORIES):
-    """Concatenate all feature groups in the exact notebook / booster order."""
+def transform_multi_images(prep, embeddings, have_photo):
+    """1280-d mean-of-up-to-4-photo embeddings + mask -> (n, 32) PCA scores, zeros where no photo."""
+    n = len(have_photo)
+    n_pcs = prep.get('n_multi_pcs', N_MULTI_PCS)
+    mask = np.asarray(have_photo, dtype=bool)
+    out = np.zeros((n, n_pcs), dtype=np.float32)
+    pca = prep.get('pca_multi')
+    if pca is not None and mask.any():
+        X = np.nan_to_num(np.asarray(embeddings, dtype=np.float32), nan=0.0)
+        out = (pca.transform(X).astype(np.float32) * mask[:, None]).astype(np.float32)
+    return out
+
+
+def assemble_feature_frame(base_df, sent_df, meta_df, txt_svd, img_pcs,
+                           rp_df=None, eng_df=None, multi_pcs=None,
+                           state_categories=STATE_CATEGORIES):
+    """Concatenate all feature groups in the exact notebook / booster order (195 columns)."""
     base = base_df[BASE_COLUMNS].copy()
     base['state'] = pd.Categorical(base['state'], categories=state_categories)
+    if rp_df is None:
+        rp_df = pd.DataFrame(0.0, index=np.arange(len(base)), columns=PROFILE_COLUMNS)
+    if eng_df is None:
+        eng_df = pd.DataFrame(0.0, index=np.arange(len(base)), columns=ENGINEERED_COLUMNS)
+    if multi_pcs is None:
+        multi_pcs = np.zeros((len(base), N_MULTI_PCS), dtype=np.float32)
     parts = [
         base.reset_index(drop=True),
         sent_df.reindex(columns=SENT_COLUMNS).reset_index(drop=True),
         meta_df.reindex(columns=META_COLUMNS).reset_index(drop=True),
         pd.DataFrame(np.asarray(txt_svd), columns=TEXT_SVD_COLUMNS),
         pd.DataFrame(np.asarray(img_pcs), columns=IMAGE_PC_COLUMNS),
+        rp_df.reindex(columns=PROFILE_COLUMNS).reset_index(drop=True),
+        eng_df.reindex(columns=ENGINEERED_COLUMNS).reset_index(drop=True),
+        pd.DataFrame(np.asarray(multi_pcs), columns=MULTI_PC_COLUMNS),
     ]
     X = pd.concat(parts, axis=1)
     return X[FEATURE_COLUMNS]
 
 
 def build_feature_matrix(listings_df, sent_df, meta_df, prep, embeddings=None, have_photo=None,
-                         rescuer_counts=None):
-    """Raw listings + JSON feature frames + optional embeddings -> model matrix (n, 108)."""
+                         rescuer_counts=None, multi_embeddings=None, multi_have=None,
+                         snapshot_df=None, profile_df=None):
+    """Raw listings + JSON feature frames + embeddings -> model matrix (n, 195).
+
+    ``embeddings``/``have_photo`` are the first-photo 1280-d embeddings;
+    ``multi_embeddings``/``multi_have`` are the mean-of-up-to-4-photos embeddings
+    (falling back to the first-photo values when omitted, e.g. one uploaded photo).
+    ``snapshot_df`` is the rescuer catalog snapshot used to build the profile
+    (defaults to ``listings_df``). ``profile_df`` can supply precomputed profile
+    columns (used by the golden set to replay a snapshot profile for one row).
+    """
     listings_df = listings_df.reset_index(drop=True)
     if rescuer_counts is None:
         rescuer_counts = listings_df.RescuerID.value_counts()
@@ -279,9 +483,31 @@ def build_feature_matrix(listings_df, sent_df, meta_df, prep, embeddings=None, h
         have = np.asarray(have_photo, dtype=bool)
         emb = embeddings
     base_df = build_base_frame(listings_df, rescuer_counts)
-    txt = transform_text(prep, listings_df.Description.fillna('').str.lower().values)
+    if profile_df is not None:
+        rp_df = pd.DataFrame(profile_df).reindex(columns=PROFILE_COLUMNS).reset_index(drop=True)
+        if len(rp_df) != n:
+            raise ValueError('profile_df must have the same number of rows as listings_df')
+    else:
+        rp_df = profile_from_snapshot(listings_df, snapshot_df)
+        if snapshot_df is None:
+            # A single-row fresh score cannot see the rescuer's other listings; keep
+            # rp_n consistent with the rescuer_listings count supplied by the caller.
+            rp_df['rp_n'] = listings_df.RescuerID.map(rescuer_counts).fillna(1).to_numpy(dtype=float)
+    eng_df = engineered_features(listings_df, rescuer_counts,
+                                 prep.get('state_freq') or {}, prep.get('breed_freq') or {})
+    txt = transform_text(prep, listings_df.Description.fillna('').astype(str).str.lower().values)
     img = transform_images(prep, emb, have)
-    return assemble_feature_frame(base_df, sent_df, meta_df, txt, img, prep['state_categories'])
+    if multi_embeddings is None or multi_have is None:
+        m_emb, m_have = emb, have
+    else:
+        m_emb = multi_embeddings
+        m_have = np.asarray(multi_have, dtype=bool)
+    if m_emb is None:
+        img_m = np.zeros((n, prep.get('n_multi_pcs', N_MULTI_PCS)), dtype=np.float32)
+    else:
+        img_m = transform_multi_images(prep, m_emb, m_have)
+    return assemble_feature_frame(base_df, sent_df, meta_df, txt, img,
+                                  rp_df, eng_df, img_m, prep['state_categories'])
 
 
 # --------------------------------------------------------------------------- folds

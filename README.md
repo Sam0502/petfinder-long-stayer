@@ -17,7 +17,8 @@ through a **simulated test-mode checkout**, and follow the pledge on a receipt. 
 posting an update releases the allocated pledges on that pet (a simulated payout). A platform admin sees the
 ledger, automatic review flags, rate-limit activity and an audit log.
 
-> **Live demo:** _link added once the Hugging Face Space is deployed._
+> **Local-first:** run the app locally with the steps under [Run locally](#run-locally); hosted deployment is optional
+> and happens only after local verification passes.
 >
 > **Framing:** the model ranks listings by modelled risk of staying listed for a long time. It is a triage and
 > ranking aid, **not a verdict on any pet** and not a prediction that a specific pet will or will not be adopted.
@@ -111,12 +112,12 @@ FastAPI app (single uvicorn process)  ── app/main.py
    ├── Rate limits / flags           ── SQLite rate_events + flags + audit_log
    ├── Simulated gateway             ── app/payments.py (Luhn, expiry, test cards, deterministic auth codes)
    └── Scoring                       ── app/model_service.py
-                                         ├── LightGBM Booster (440 trees, 775 KB, text file)
-                                         ├── preprocessors.joblib (TF-IDF+SVD, imputers, scaler, PCA refit inputs)
+                                         ├── XGBoost Booster (622 trees, 2.0 MB, JSON, 195 features)
+                                         ├── preprocessors.joblib (TF-IDF+SVD, image PCA ×2, state/breed frequency tables)
                                          └── efficientnet_b0_embed.onnx (16 MB, onnxruntime CPU, 224×224 -> 1280-d)
 ```
 
-Runtime dependencies are deliberately small: FastAPI, uvicorn, LightGBM, onnxruntime, scikit-learn, Pillow,
+Runtime dependencies are deliberately small: FastAPI, uvicorn, XGBoost, onnxruntime, scikit-learn, Pillow,
 numpy and pandas. **PyTorch is not needed at serving time.** Everything runs in one container on CPU with no
 external services.
 
@@ -126,21 +127,21 @@ external services.
 app/                 FastAPI backend + static SPA
   main.py            routes, middleware, security headers, SPA fallback
   config.py          env-driven settings (auto-loads local .env, real env wins)
-  features.py        the exact 108-feature pipeline shared by bundle export, catalog scoring and serving
+  features.py        the exact 195-feature pipeline shared by bundle export, catalog scoring and serving
   model_service.py   bundle loader, scoring, bands, reasons metadata
-  reasons.py         human-readable reason text from LightGBM contributions
+  reasons.py         human-readable reason text from TreeSHAP / XGBoost contributions
   score_input.py     fresh-listing / photo validation
   payments.py        simulated payment gateway
   abuse.py           rate limits, decline pauses, review flags
   security.py        password hashing, signed sessions, challenge tokens, references
   db.py  seed.py  schemas.py  errors.py
   static/            index.html, styles.css, js/ (views + components), assets/pets/ (972 WebP photos)
-model_bundle/        frozen artifacts used by the deployed app
-  long_stay_model.txt  preprocessors.joblib  efficientnet_b0_embed.onnx
+model_bundle/        frozen artifacts used by the app (bundle long-stay-v1.1)
+  long_stay_model.json  preprocessors.joblib  efficientnet_b0_embed.onnx
   bands.json  metrics.json  catalog.json  test_scores_all.csv  risk_bundle.json
   golden_inputs.json  golden_embeddings.npz  golden_scores.csv
 scripts/             offline bundle export and catalog scoring
-src/                 notebook-aligned training/feature scripts
+src/                 legacy notebook-aligned baseline ablation scripts (not the shipped pipeline)
 tests/               40 automated tests (34 API + 6 golden model tests)
 Dockerfile  requirements.txt  requirements-dev.txt  .env.example
 ```
@@ -154,34 +155,44 @@ Dockerfile  requirements.txt  requirements-dev.txt  .env.example
 - **Validation:** 5-fold cross-validation **grouped by `RescuerID`** (a rescuer's listings never span train
   and validation folds), repeated with seeds 42/43/44 and reported as mean ± sd. Grouping matters: with
   random folds the baseline scores 0.8172, which is inflated by rescuer leakage.
-- **Features (108):** 22 listing + rescuer-load features, 12 sentiment features from the competition
-  NLP JSONs, 22 first-photo Vision JSON features, 20 TF-IDF→SVD text components, 32 PCA components of a
-  1280-d EfficientNet-B0 photo embedding. Sentiment and Vision JSONs exist only for the training split, so
-  inference uses them as missing where absent (`sent_has_sentiment=0`) — the same handling as training rows
-  without JSON files.
-- **Model:** LightGBM binary classifier, 440 trees, exported as a 775 KB text booster. Scores are
-  monotonically mapped to four bands (`Critical`, `High`, `Watch`, `Lower`) using training out-of-fold
-  quantiles; the bands table and out-of-fold long-stay rate per band ship in `bands.json`.
+- **Features (195):**
+  - 22 listing + rescuer-load features
+  - 12 description sentiment features from the competition NLP JSONs
+  - 22 first-photo Vision JSON features
+  - 20 TF-IDF→SVD text components
+  - 32 PCA components of a 1280-d EfficientNet-B0 first-photo embedding
+  - 18 label-free rescuer snapshot profile features (count, averages and listing-vs-rescuer gaps)
+  - 37 engineered listing/description features (ratios, care flags, frequency encodings, keyword flags)
+  - 32 PCA components of the mean EfficientNet-B0 embedding of up to 4 photos per listing
+
+  Sentiment and Vision JSONs exist only for the training split, so inference uses them as missing where
+  absent (`sent_has_sentiment=0`) — the same handling as training rows without JSON files.
+- **Model:** XGBoost (`hist`, depth 5, native categorical `state`), 622 trees, exported as a 2.0 MB JSON
+  booster. The local 3-repeat grouped-OOF recompute reproduces **0.8017 ± 0.0020** (matching the exported
+  booster); the Kaggle notebook reported 0.8024 ± 0.0010 (~658 trees). Scores are mapped to four bands using
+  training out-of-fold quantiles: `Critical` ≥ 0.6026 (71.1% OOF long-stay), `High` 0.4576–0.6026 (55.4%),
+  `Watch` 0.1985–0.4576 (34.5%), `Lower` < 0.1985 (10.0%). Cutoffs and rates ship in `bands.json`.
 
 | Model (5-fold × 3 seeds, rescuer-grouped) | AUC (mean ± sd) | Gain vs baseline |
 |---|---|---|
 | Listing + rescuer-load baseline | 0.7622 ± 0.0033 | — |
-| + sentiment features | 0.7617 ± 0.0019 | −0.0005 (noise) |
-| + Vision JSON metadata | 0.7727 ± 0.0012 | +0.0111 |
-| + TF-IDF → SVD-20 description text | 0.7673 ± 0.0051 | −0.0055 (noise) |
-| **+ EfficientNet-B0 photo PCA-32** | **0.7839 ± 0.0026** | **+0.0167** |
-| Photo embedding alone (logistic regression) | 0.6682 ± 0.0004 | — |
+| + description sentiment | 0.7621 ± 0.0019 | −0.0001 (noise) |
+| + first-photo Vision labels/colours | 0.7718 ± 0.0009 | +0.0097 |
+| + description TF-IDF → SVD-20 | 0.7676 ± 0.0050 | −0.0042 (noise) |
+| + EfficientNet-B0 first-photo PCA-32 | 0.7836 ± 0.0020 | +0.0160 |
+| **+ rescuer profile, engineered features, mean4 photos, XGBoost (shipped)** | **0.8017 ± 0.0020** | **+0.0181** |
+| Image features only (logistic on 32 PCs) | 0.6682 ± 0.0004 | — |
 
 `metrics.json` (also summarised on `/about`) carries these numbers, calibration deciles, slice metrics,
-Pawpularity checks and known limitations. A local recompute of the exported booster vs. the Kaggle out-of-fold
-booster predictions correlates at 0.997, and the golden tests pin real rows to exported scores.
+Pawpularity checks and known limitations. Golden tests pin real rows to the exported booster's scores within
+1e-6, and check feature order, booster tree count and SHAP additivity.
 
 **What it is not:** a causal claim that sponsorship or a better photo changes adoption, or a judgement about
 any individual pet. `AdoptionSpeed` is a coarse label, the data is Malaysia-specific and historical, and
 features like `rescuer_listings` can encode shelter workload rather than pet quality. See `/about` →
 Limitations.
 
-**Serving footprint:** 20.0 ms per 1,000 listings without photos on CPU; about 0.4 CPU-seconds per month for
+**Serving footprint:** 17.6 ms per 1,000 listings without photos on CPU; about 0.4 CPU-seconds per month for
 1,000 active users each scoring 20 fresh listings. Hosting is estimated at **$7–12/month** (managed container),
 so inference adds **$0.00** and total hosting is about **$0.01 per 1,000 active users per month**. In a simple
 fundraising illustration (1,000 active users, 5% monthly conversion, RM 25 average pledge) gross pledges are
@@ -254,8 +265,8 @@ No `.env` is required. Useful variables are documented in `.env.example`:
 python -m pytest tests -q
 ```
 
-- `tests/test_model_golden.py` (6 tests) — the serving pipeline must reproduce the exported LightGBM scores
-  on real training rows, with and without photos, plus feature-order and no-photo checks.
+- `tests/test_model_golden.py` (6 tests) — the serving pipeline must reproduce the exported XGBoost scores
+  on golden rows, with and without photos, plus feature-order, SHAP-additivity and no-photo checks.
 - `tests/test_api.py` (34 tests) — drives the real app through Starlette's TestClient on a throwaway
   `DATA_DIR`: feed filters/pagination, checkout approve/decline/insufficient/idempotency/cap/challenge/
   honeypot, all rate limits and the decline-burst pause, auth roles and ownership, rescuer update releases,
@@ -273,10 +284,12 @@ docker run --rm -p 7860:7860 --env-file .env long-stayer
 # or: docker run --rm -p 7860:7860 -e SECRET_KEY=… -e RATE_SALT=… long-stayer
 ```
 
-The image is `python:3.11-slim` + `libgomp1`, runs as an unprivileged user, exposes `/api/health` through a
-`HEALTHCHECK`, listens on `$PORT` (default 7860) and seeds `/app/runtime/app.db` on first boot.
+The image is `python:3.11-slim` + `libgomp1` (OpenMP runtime for XGBoost), runs as an unprivileged user,
+exposes `/api/health` through a `HEALTHCHECK`, listens on `$PORT` (default 7860) and seeds
+`/app/runtime/app.db` on first boot. Local Docker is the primary packaging check; hosted deployment is
+optional and should wait until the local run, tests and fresh-DB smoke are green.
 
-## Deploying to Hugging Face Spaces (Docker)
+## Optional hosted deployment: Hugging Face Spaces (Docker)
 
 1. Create a Docker Space (port 7860) and push this repository to it. The YAML front-matter at the top of
    this README is the Space configuration (`sdk: docker`, `app_port: 7860`).
@@ -299,10 +312,11 @@ if you want state to survive restarts).
 - Only competition-provided files were used: the PetFinder.my Adoption Prediction and Pawpularity tabular
   CSVs plus the competition JSON metadata and photos. **No live PetFinder.my pages or APIs were scraped or
   queried.** Raw data lives in `data/` and is gitignored (multi-GB); the deployed app never needs it.
-- The training notebook (`petfinder-long-stay-model.ipynb` on Kaggle, Tesla T4) produced
-  `long_stay_model_result.txt` and `risk_bundle_result.json`; `scripts/build_serving_bundle.py` turns those
-  artifacts into `model_bundle/`, and `scripts/score_catalog.py` scores the 3,972 test listings with the ONNX
-  encoder and builds the 600-pet catalog plus WebP assets.
+- The training notebook (`petfinder-long-stay-model.ipynb` on Kaggle, Tesla T4) produced the early LightGBM
+  baseline artifacts (`long_stay_model_result.txt`, `risk_bundle_result.json`), kept for reference. The shipped
+  bundle (`long-stay-v1.1`) is rebuilt locally by `scripts/build_serving_bundle.py` from cached features using
+  the notebook Section 10.10 configuration (XGBoost, 195 features, 622 trees); `scripts/score_catalog.py`
+  scores the 3,972 test listings with the ONNX encoder and builds the 600-pet catalog plus WebP assets.
 - `model_bundle/` is committed so the app runs without re-training or downloading anything.
 
 ## Mock assets and disclaimer

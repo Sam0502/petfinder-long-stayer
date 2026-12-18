@@ -26,7 +26,7 @@ def svc():
 @pytest.fixture(scope='module')
 def golden():
     inputs = json.loads((BUNDLE / 'golden_inputs.json').read_text(encoding='utf-8'))
-    embs = np.load(BUNDLE / 'golden_embeddings.npz')['X']
+    embs = np.load(BUNDLE / 'golden_embeddings.npz')
     expected = pd.read_csv(BUNDLE / 'golden_scores.csv').set_index('golden_id')
     return inputs, embs, expected
 
@@ -36,14 +36,16 @@ def _nan(v):
 
 
 def test_feature_order_matches_booster(svc):
-    assert len(FEATURE_COLUMNS) == 108
-    assert svc.booster.feature_name() == FEATURE_COLUMNS
+    assert len(FEATURE_COLUMNS) == 195
+    assert svc.booster.feature_names == FEATURE_COLUMNS
     assert svc.meta['features'] == FEATURE_COLUMNS
-    assert svc.booster.num_trees() == 440
+    assert svc.booster.num_boosted_rounds() == 622
+    assert svc.booster.feature_types[FEATURE_COLUMNS.index('state')] == 'c'
 
 
 def test_golden_real_rows(svc, golden):
     inputs, embs, expected = golden
+    first_embs, multi_embs = embs['X'], embs['multi_X']
     assert len(inputs['real']) >= 30
     for rec in inputs['real']:
         listing = dict(rec['listing'])
@@ -51,10 +53,16 @@ def test_golden_real_rows(svc, golden):
         meta_df = pd.DataFrame([{c: _nan(rec['meta'][c]) for c in META_COLUMNS}])
         emb = have = None
         if rec['has_embedding']:
-            emb = embs[rec['embedding_row']][None, :]
+            emb = first_embs[rec['embedding_row']][None, :]
             have = np.array([True])
+        multi = multi_have = None
+        if rec['has_multi_embedding']:
+            multi = multi_embs[rec['multi_embedding_row']][None, :]
+            multi_have = np.array([True])
         rc = pd.Series({listing['RescuerID']: rec['rescuer_listings']})
-        X = svc.build_matrix(pd.DataFrame([listing]), sent_df, meta_df, emb, have, rescuer_counts=rc)
+        prof_df = pd.DataFrame([rec['profile']])
+        X = svc.build_matrix(pd.DataFrame([listing]), sent_df, meta_df, emb, have, rescuer_counts=rc,
+                             multi_embeddings=multi, multi_have=multi_have, profile_df=prof_df)
         risk = float(svc.predict_matrix(X)[0])
         ref = expected.loc[rec['golden_id']]
         assert abs(risk - float(ref['expected_risk'])) < 1e-6, rec['golden_id']
@@ -82,7 +90,7 @@ def test_shap_contributions_sum_to_logit(svc, golden):
     out = svc.score_single(rec['listing'])
     from app.model_service import normalize_listing
     X = svc.build_matrix(pd.DataFrame([normalize_listing(rec['listing'])]))
-    contrib = np.asarray(svc.booster.predict(X, pred_contrib=True), dtype=float)[0]
+    contrib = np.asarray(svc.booster.predict(svc._dmatrix(X), pred_contribs=True), dtype=float)[0]
     risk = float(svc.predict_matrix(X)[0])
     logit = np.log(risk / (1 - risk))
     assert abs(contrib.sum() - logit) < 1e-4

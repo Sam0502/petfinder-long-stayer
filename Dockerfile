@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# Single-container demo: FastAPI + seeded SQLite + the serving bundle (LightGBM + ONNX photo encoder).
-# Works on Hugging Face Spaces (Docker SDK, port 7860) and any container host.
+# Single-container demo: FastAPI + seeded SQLite + the serving bundle (XGBoost + ONNX photo encoder).
+# Works locally (`docker run -p 7860:7860`) and on Hugging Face Spaces (Docker SDK, port 7860).
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -11,7 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     TRUST_PROXY=1 \
     DATA_DIR=/app/runtime
 
-# LightGBM's native library needs libgomp (OpenMP), which slim images omit.
+# XGBoost's native OpenMP runtime needs libgomp, which slim images omit.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*

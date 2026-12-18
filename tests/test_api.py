@@ -1,7 +1,7 @@
 """End-to-end API tests for the Sponsor a Long-Stayer demo backend.
 
 These exercise the real seeded SQLite database, the real serving bundle
-(LightGBM + ONNX photo encoder) and the simulated payment gateway. No network
+(XGBoost + ONNX photo encoder) and the simulated payment gateway. No network
 access is needed. Every test that touches anti-abuse limits uses its own
 synthetic client IP (``X-Forwarded-For``; TRUST_PROXY=1 in conftest).
 """
@@ -142,7 +142,7 @@ def test_health_and_meta(client):
     health = r.json()
     assert health['status'] == 'ok' and health['model_loaded'] is True
     assert health['pets'] == 600
-    assert health['bundle_version'] == 'long-stay-v1.0'
+    assert health['bundle_version'] == 'long-stay-v1.1'
     assert len(health['model_sha256']) == 64
 
     meta = client.get('/api/meta').json()
@@ -159,7 +159,7 @@ def test_health_and_meta(client):
     assert set(meta['bands']['cutoffs']) == {'critical', 'high', 'watch'}
     assert meta['catalog']['total'] == 600
     assert meta['catalog']['by_species'] == {'dog': 355, 'cat': 245}
-    assert meta['metrics']['validation']['grouped_auc'] == pytest.approx(0.7839, abs=1e-4)
+    assert meta['metrics']['validation']['grouped_auc'] == pytest.approx(0.8017, abs=1e-4)
     assert meta['links'] == {'notebook': '', 'repo': '', 'video': ''}
     assert len(meta['states']) == 13
 
@@ -196,10 +196,10 @@ def test_feed_filters(client):
     crit_all = []
     for page in (1, 2, 3):
         part = client.get('/api/pets', params={'band': 'critical', 'limit': 48, 'page': page}).json()
-        assert part['total'] == 122
+        assert part['total'] == 109
         assert all(it['band'] == 'critical' for it in part['items'])
         crit_all += part['items']
-    assert len(crit_all) == 122
+    assert len(crit_all) == 109
 
     cats = client.get('/api/pets', params={'species': 'cat', 'limit': 48}).json()
     assert cats['total'] == 245 and all(it['species'] == 'cat' for it in cats['items'])
@@ -1102,7 +1102,7 @@ def test_score_json_and_notes(client):
     assert out['risk_pct'] == round(out['risk'] * 100, 1)
     assert out['band'] in ('critical', 'high', 'watch', 'lower')
     assert out['band_label'] in ('Critical', 'High', 'Watch', 'Lower')
-    assert out['band_oof_rate_pct'] in (68.6, 54.1, 34.4, 10.8)
+    assert out['band_oof_rate_pct'] in (71.1, 55.4, 34.5, 10.0)
     assert isinstance(out['reasons'], list) and len(out['reasons']) <= 6
     for reason in out['reasons']:
         assert {'text', 'contribution', 'group'} <= set(reason), reason
@@ -1113,8 +1113,8 @@ def test_score_json_and_notes(client):
     lat = out['latency_ms']
     assert set(lat) == {'total', 'photo_embedding', 'model'}
     assert lat['total'] >= 0 and lat['model'] >= 0
-    assert out['bundle_version'] == 'long-stay-v1.0'
-    assert out['feature_count'] == 108
+    assert out['bundle_version'] == 'long-stay-v1.1'
+    assert out['feature_count'] == 195
     assert out['rescuer_listings'] == 1
     assert out['photo_used'] is False
     assert out['echo']['Age'] == 18 and out['echo']['State'] == 41380 and out['echo']['Type'] == 2

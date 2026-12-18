@@ -1,6 +1,6 @@
 """Serving wrapper around the exported model bundle.
 
-Loads the LightGBM booster, the frozen preprocessors and the ONNX
+Loads the XGBoost booster, the frozen preprocessors and the ONNX
 EfficientNet-B0 encoder. Every score comes from the exact feature pipeline in
 ``app.features`` (same code used to build the golden test set).
 """
@@ -15,6 +15,7 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
+import xgboost as xgb
 
 from app.features import (
     FEATURE_COLUMNS, LISTING_COLUMNS, SENT_COLUMNS, META_COLUMNS, STATE_CATEGORIES,
@@ -83,11 +84,17 @@ class ModelService:
         if self.state_categories != list(STATE_CATEGORIES):
             # keep features.py and preprocessors aligned
             raise RuntimeError('preprocessors.joblib state categories differ from app.features')
-        import lightgbm as lgb
-        self.booster = lgb.Booster(model_file=str(self.bundle_dir / self.meta['model_file']))
-        names = self.booster.feature_name()
+        import xgboost as xgb
+        self.booster = xgb.Booster()
+        self.booster.load_model(str(self.bundle_dir / self.meta['model_file']))
+        names = list(getattr(self.booster, 'feature_names', None) or [])
         if names != FEATURE_COLUMNS or self.meta['features'] != FEATURE_COLUMNS:
             raise RuntimeError('booster / risk_bundle feature order does not match app.features.FEATURE_COLUMNS')
+        types = list(getattr(self.booster, 'feature_types', None) or [])
+        if len(types) == len(FEATURE_COLUMNS) and types[FEATURE_COLUMNS.index('state')] != 'c':
+            raise RuntimeError('state feature was not trained as a categorical in this booster')
+        if int(self.booster.num_boosted_rounds()) != int(self.meta['n_trees']):
+            raise RuntimeError('booster trees do not match risk_bundle n_trees')
         self.onnx_path = self.bundle_dir / 'efficientnet_b0_embed.onnx'
         self._onnx = None
         self._onnx_lock = threading.Lock()
@@ -131,8 +138,18 @@ class ModelService:
             return None
 
     # ------------------------------------------------------------------ scoring
+    def _dmatrix(self, X):
+        if list(X.columns) != FEATURE_COLUMNS:
+            X = X[FEATURE_COLUMNS]
+        dtype = X['state'].dtype
+        if not isinstance(dtype, pd.CategoricalDtype) or list(dtype.categories) != self.state_categories:
+            X = X.copy()
+            X['state'] = pd.Categorical(X['state'], categories=self.state_categories)
+        return xgb.DMatrix(X, enable_categorical=True)
+
     def build_matrix(self, listings_df, sent_df=None, meta_df=None, embeddings=None,
-                     have_photo=None, rescuer_counts=None):
+                     have_photo=None, rescuer_counts=None, multi_embeddings=None,
+                     multi_have=None, snapshot_df=None, profile_df=None):
         n = len(listings_df)
         if sent_df is None:
             sent_df = pd.DataFrame([{'sent_has_sentiment': 0}] * n).reindex(columns=SENT_COLUMNS)
@@ -140,14 +157,16 @@ class ModelService:
             meta_df = pd.DataFrame([{}] * n).reindex(columns=META_COLUMNS)
         return build_feature_matrix(listings_df, sent_df, meta_df, self.prep,
                                     embeddings=embeddings, have_photo=have_photo,
-                                    rescuer_counts=rescuer_counts)
+                                    rescuer_counts=rescuer_counts,
+                                    multi_embeddings=multi_embeddings, multi_have=multi_have,
+                                    snapshot_df=snapshot_df, profile_df=profile_df)
 
     def predict_matrix(self, X):
-        return np.asarray(self.booster.predict(X), dtype=np.float64)
+        return np.asarray(self.booster.predict(self._dmatrix(X)), dtype=np.float64)
 
     def explain_matrix(self, X):
         """TreeSHAP contributions for every row -> list of (reasons, grouped)."""
-        contribs = np.asarray(self.booster.predict(X, pred_contrib=True), dtype=float)
+        contribs = np.asarray(self.booster.predict(self._dmatrix(X), pred_contribs=True), dtype=float)
         if contribs.ndim == 1:
             contribs = contribs[None, :]
         out = []
@@ -200,7 +219,7 @@ class ModelService:
         t_emb = time.perf_counter()
         X = self.build_matrix(df, None, None, embeddings, have_photo, rescuer_counts)
         risk = float(self.predict_matrix(X)[0])
-        contribs = np.asarray(self.booster.predict(X, pred_contrib=True), dtype=float)[0]
+        contribs = np.asarray(self.booster.predict(self._dmatrix(X), pred_contribs=True), dtype=float)[0]
         reasons, grouped, _ = build_reasons(FEATURE_COLUMNS, X[FEATURE_COLUMNS].iloc[0].to_numpy(dtype=object), contribs)
         out = self.describe_risk(risk)
         out.update({

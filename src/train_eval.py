@@ -1,4 +1,7 @@
-"""Honest (rescuer-grouped) ablation: what each extra data source adds to the long-stay model.
+"""Legacy baseline ablation (LightGBM, 108 features) — notebook Section 4 reference.
+
+Not the shipped serving pipeline: the production bundle is the 195-feature XGBoost
+model built by `scripts/build_serving_bundle.py` and served from `app/`.
 
 Follows the starter notebook's section 6, locally and reproducibly:
     base -> + description sentiment -> + first-photo Vision labels/colours -> + description TF-IDF
